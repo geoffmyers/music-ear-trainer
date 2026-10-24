@@ -9,7 +9,8 @@ Music Ear Trainer is a Next.js 16 web application that provides interactive ear 
 **Key Technical Characteristics:**
 - Static site generation (SSG) with `output: 'export'`
 - Client-side only (no server-side rendering)
-- Deployed to Cloudflare Pages
+- Deployed as a Cloudflare Worker with static assets (`wrangler.toml`, `[assets] directory = "out"`)
+- Also packaged as native iOS and Android apps with Capacitor (see below)
 - Single-page application (SPA) with state-based navigation
 
 ## Architecture
@@ -73,7 +74,7 @@ page.tsx (Main Game Component)
 - `pitchGenerator.ts` - Single note playback
 
 **InstrumentLoader.ts** - Sampler management
-- Lazy loads Tone.Sampler instruments from `/public/instruments/`
+- Lazy loads Tone.Sampler instruments from `/public/samples/` (`lib/audio/InstrumentLoader.ts`)
 - Caches loaded instruments
 - Fallback to oscillators if samples fail
 
@@ -262,10 +263,14 @@ npm run dev
 # Build for production (static export)
 npm run build
 
-# Preview production build locally
-npm run start
+# Preview the static export locally (`next start` does not serve an
+# `output: 'export'` build)
+npx serve out
 
-# Deploy to Cloudflare Pages
+# Run the tests
+npm test
+
+# Deploy the Worker by hand (next build && wrangler deploy)
 npm run deploy
 
 # Type checking
@@ -351,28 +356,50 @@ Currently no automated tests. Manual testing checklist:
 
 ## Deployment
 
-The app is configured for Cloudflare Pages deployment:
+The site is a **Cloudflare Worker with static assets**, not a Pages project:
 
-1. Build creates static files in `out/` directory
-2. Cloudflare Pages serves these files
-3. No server-side rendering or API routes used
-4. All routing is client-side state-based
+1. `next build` writes the static export to `out/`
+2. `wrangler deploy` uploads `out/` as the Worker's assets (`wrangler.toml`:
+   `[assets] directory = "out"`, `not_found_handling = "single-page-application"`)
+3. `public/_headers` (copied into `out/`) sets the security headers, which needs
+   **Wrangler 4**; an older Wrangler uploads `_headers` as a public file instead
+   of applying it
+4. No server-side rendering or API routes; all routing is client-side state
 
 **Deploy command:**
 ```bash
-npm run deploy
+npm run deploy      # next build && wrangler deploy
 ```
 
-This runs:
-1. `next build` - Creates optimized static export
-2. `wrangler pages deploy` - Uploads to Cloudflare
+In the private upstream repository, every change is also deployed by CI with
+`cloudflare/wrangler-action` (`command: deploy`, `wranglerVersion: "4"`).
+
+## Native apps (Capacitor)
+
+The same static export is wrapped as iOS and Android apps with Capacitor 8
+(`capacitor.config.ts`: `appId` `com.geoffmyers.musiceartrainer`,
+`webDir: 'out'`; native projects in `ios/` and `android/`).
+
+```bash
+npm run cap:sync          # build, then copy out/ into both native projects
+npm run cap:ios           # build, sync and open Xcode
+npm run cap:android       # build, sync and open Android Studio
+npm run cap:run:ios       # build, sync and run on a device or simulator
+npm run cap:run:android
+```
+
+Native-only behaviour is guarded by `lib/platform.ts` (`Capacitor` platform
+checks): haptics (`lib/hooks/useHaptics.ts`), and the status bar and splash
+screen (`app/components/AppInitializer.tsx`, loaded with dynamic imports so the
+web build never needs them). For live reload on a device, uncomment `server.url`
+in `capacitor.config.ts` and point it at the dev server.
 
 ## Common Issues & Solutions
 
 ### Audio Doesn't Play
 - Ensure user has clicked something first (Web Audio API restriction)
 - Check browser console for Tone.js errors
-- Verify instrument samples are in `/public/instruments/`
+- Verify instrument samples are in `/public/samples/`
 
 ### Build Fails
 - Check for dynamic imports of server-only packages
